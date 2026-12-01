@@ -3,6 +3,21 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { supabase } from "@/lib/supabase";
 
+function normalizePhone(raw: unknown): string {
+  let digits = String(raw ?? "").replace(/\D/g, "");
+  if (digits.startsWith("880") && digits.length === 13) {
+    digits = "0" + digits.slice(3);
+  } else if (digits.length === 10 && !digits.startsWith("0")) {
+    digits = "0" + digits;
+  }
+  return digits;
+}
+
+function buildPurchaseEventId(orderId: string | number): string {
+  const cleanId = String(orderId ?? "").trim();
+  return cleanId ? `purchase_${cleanId}` : `purchase_${Date.now()}`;
+}
+
 // ১. GET: Supabase থেকে রিয়েল-টাইম অর্ডার ফেচ করা
 export async function GET() {
   try {
@@ -27,17 +42,17 @@ export async function POST(request: Request) {
 
     // কাস্টমারের নাম
     const customerName = String(
-      body.fullName || body.name || body.customer_name || "Valued Customer",
+      body.fullName ||
+        body.name ||
+        body.customer_name ||
+        body.customerName ||
+        "Valued Customer",
     ).trim();
 
     // কাস্টমারের ফোন নম্বর ফরম্যাটিং
-    let customerPhone = String(
+    const customerPhone = normalizePhone(
       body.phone || body.number || body.customerPhone || "",
-    ).trim();
-    customerPhone = customerPhone.replace(/\D/g, "");
-    if (customerPhone.length === 10 && !customerPhone.startsWith("0")) {
-      customerPhone = "0" + customerPhone;
-    }
+    );
 
     if (!customerPhone) {
       return NextResponse.json(
@@ -75,14 +90,30 @@ export async function POST(request: Request) {
       addressParts.length > 0 ? addressParts.join(", ") : rawAddress;
 
     // কালেকশন অ্যামাউন্ট (Total)
-    const totalAmount = Number(
-      body.total ||
-        body.collection_amount ||
-        body.totalPrice ||
-        body.amount ||
-        body.collectionAmount ||
+    const parsedAmount = Number(
+      body.totalAmount ??
+        body.total ??
+        body.collection_amount ??
+        body.totalPrice ??
+        body.amount ??
+        body.collectionAmount ??
         0,
     );
+    const totalAmount = Number.isFinite(parsedAmount) ? parsedAmount : 0;
+
+    // UTM / Attribution তথ্য
+    const utmSource = String(
+      body.utm_source ||
+        body.utmSource ||
+        body.attribution?.utm_source ||
+        "Direct",
+    ).trim();
+    const utmCampaign = String(
+      body.utm_campaign ||
+        body.utmCampaign ||
+        body.attribution?.utm_campaign ||
+        "",
+    ).trim();
 
     // Supabase-এর orders টেবিলে ডেটা ইনসার্ট
     const { data, error } = await supabase
@@ -97,8 +128,8 @@ export async function POST(request: Request) {
           tracking_id: body.tracking_id || "",
           status: body.status || "pending",
           courier_action: body.courier_action || "",
-          utm_source: body.utm_source || body.utmSource || "Direct",
-          utm_campaign: body.utm_campaign || body.utmCampaign || "",
+          utm_source: utmSource || "Direct",
+          utm_campaign: utmCampaign,
         },
       ])
       .select();
@@ -108,16 +139,22 @@ export async function POST(request: Request) {
       throw error;
     }
 
+    const savedRow = data?.[0] || null;
+    const finalOrderId = String(savedRow?.order_id || targetOrderId);
+
     return NextResponse.json({
       status: "success",
-      orderId: targetOrderId,
-      data: data?.[0] || null,
+      success: true,
+      orderId: finalOrderId,
+      eventId: buildPurchaseEventId(finalOrderId),
+      data: savedRow,
     });
   } catch (error: any) {
     console.error("Orders API POST error:", error);
     return NextResponse.json(
       {
         status: "error",
+        success: false,
         message: error?.message || "Order save failed",
       },
       { status: 500 },
@@ -130,23 +167,29 @@ export async function PUT(request: Request) {
   try {
     const body = await request.json();
 
-    const API_KEY = "nhebmum6ll3aeirxkoa0djqscqckyjn3";
-    const SECRET_KEY = "9clfsi0vrhrbzwupeojrymau";
+    const API_KEY =
+      process.env.STEADFAST_API_KEY || "nhebmum6ll3aeirxkoa0djqscqckyjn3";
+    const SECRET_KEY =
+      process.env.STEADFAST_SECRET_KEY || "9clfsi0vrhrbzwupeojrymau";
 
     const targetOrderId = String(
-      body.id || body.orderId || body.order_id || "",
-    );
-    const targetPhone = String(
+      body.order_id || body.orderId || body.id || "",
+    ).trim();
+    const targetPhone = normalizePhone(
       body.phone || body.customerPhone || body.number || "",
     );
-    const customerName = body.name || body.customerName || "Valued Customer";
-    const totalAmount = Number(
-      body.totalPrice ||
-        body.collectionAmount ||
-        body.amount ||
-        body.collection_amount ||
+    const customerName = String(
+      body.name || body.customerName || body.fullName || "Valued Customer",
+    ).trim();
+    const parsedAmount = Number(
+      body.totalPrice ??
+        body.collectionAmount ??
+        body.amount ??
+        body.collection_amount ??
+        body.totalAmount ??
         0,
     );
+    const totalAmount = Number.isFinite(parsedAmount) ? parsedAmount : 0;
 
     if (!targetOrderId) {
       return NextResponse.json(
@@ -188,9 +231,11 @@ export async function PUT(request: Request) {
         result.consignment?.consignment_id || result.consignment_id || "",
       );
 
+      let canonicalOrderId = targetOrderId;
+
       // Supabase-এ সঠিকভাবে স্ট্যাটাস ও ট্র্যাকিং আইডি আপডেট করা
       try {
-        let updateRes = await supabase
+        const updateRes = await supabase
           .from("orders")
           .update({
             status: "Booked",
@@ -200,16 +245,27 @@ export async function PUT(request: Request) {
           .eq("order_id", targetOrderId)
           .select();
 
-        // যদি order_id দিয়ে রো না পাওয়া যায়, তবে id (primary key) দিয়ে চেষ্টা করা হবে
-        if (!updateRes.data || updateRes.data.length === 0) {
-          await supabase
+        if (updateRes.data && updateRes.data.length > 0) {
+          canonicalOrderId = String(
+            updateRes.data[0].order_id || targetOrderId,
+          );
+        } else {
+          // যদি order_id দিয়ে রো না পাওয়া যায়, তবে id (primary key) দিয়ে চেষ্টা করা হবে
+          const byIdRes = await supabase
             .from("orders")
             .update({
               status: "Booked",
               tracking_id: consignmentId,
               courier_action: "Steadfast Booked",
             })
-            .eq("id", targetOrderId);
+            .eq("id", targetOrderId)
+            .select();
+
+          if (byIdRes.data && byIdRes.data.length > 0) {
+            canonicalOrderId = String(
+              byIdRes.data[0].order_id || targetOrderId,
+            );
+          }
         }
       } catch (dbErr) {
         console.error("Supabase status update error:", dbErr);
@@ -220,20 +276,26 @@ export async function PUT(request: Request) {
         request.headers.get("x-forwarded-for")?.split(",")[0].trim() ||
         "127.0.0.1";
       const userAgent = request.headers.get("user-agent") || "";
+      const eventSourceUrl =
+        request.headers.get("referer") ||
+        "https://duocornerbd.com/admin/orders";
 
       await sendMetaCAPI({
         eventName: "Purchase",
         phone: targetPhone,
         name: customerName,
         value: totalAmount,
-        orderId: targetOrderId,
+        orderId: canonicalOrderId,
         consignmentId: consignmentId,
         clientIp,
         userAgent,
+        eventSourceUrl,
       });
 
       return NextResponse.json({
         success: true,
+        orderId: canonicalOrderId,
+        eventId: buildPurchaseEventId(canonicalOrderId),
         consignmentId: consignmentId,
       });
     } else {
@@ -257,6 +319,92 @@ export async function PUT(request: Request) {
   }
 }
 
+// ৪. DELETE: অ্যাডমিন প্যানেল থেকে ফেক বা অপ্রয়োজনীয় অর্ডার স্থায়ীভাবে ডিলিট করা
+export async function DELETE(request: Request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    let body: any = {};
+    try {
+      body = await request.json();
+    } catch {
+      body = {};
+    }
+
+    const rowId =
+      body?.rowId ??
+      body?.id ??
+      searchParams.get("rowId") ??
+      searchParams.get("id");
+    const orderId =
+      body?.order_id ??
+      body?.orderId ??
+      searchParams.get("order_id") ??
+      searchParams.get("orderId");
+
+    if (!rowId && !orderId) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "ডিলিট করার জন্য Order ID বা Row ID প্রয়োজন।",
+        },
+        { status: 400 },
+      );
+    }
+
+    let deletedData: any[] | null = null;
+
+    if (rowId !== undefined && rowId !== null && String(rowId).trim() !== "") {
+      const numericId = Number(rowId);
+      const filterValue =
+        Number.isFinite(numericId) && String(numericId) === String(rowId).trim()
+          ? numericId
+          : String(rowId).trim();
+
+      const { data, error } = await supabase
+        .from("orders")
+        .delete()
+        .eq("id", filterValue)
+        .select();
+
+      if (error) throw error;
+      deletedData = data;
+    }
+
+    if ((!deletedData || deletedData.length === 0) && orderId) {
+      const { data, error } = await supabase
+        .from("orders")
+        .delete()
+        .eq("order_id", String(orderId).trim())
+        .select();
+
+      if (error) throw error;
+      deletedData = data;
+    }
+
+    if (!deletedData || deletedData.length === 0) {
+      return NextResponse.json(
+        { success: false, error: "ডাটাবেজে এই অর্ডারটি খুঁজে পাওয়া যায়নি।" },
+        { status: 404 },
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      deletedCount: deletedData.length,
+      deleted: deletedData[0],
+    });
+  } catch (error: any) {
+    console.error("Orders API DELETE error:", error);
+    return NextResponse.json(
+      {
+        success: false,
+        error: error?.message || "অর্ডার ডিলিট করতে ব্যর্থ হয়েছে।",
+      },
+      { status: 500 },
+    );
+  }
+}
+
 // ----------------------------------------------------
 // ফেসবুক Conversion API (CAPI) হেল্পার ফাংশন (SHA-256 Hashing)
 // ----------------------------------------------------
@@ -268,6 +416,17 @@ function hashData(value: string | number | undefined | null) {
     .digest("hex");
 }
 
+function hashPhoneForMeta(rawPhone: string | undefined | null) {
+  const digits = String(rawPhone ?? "").replace(/\D/g, "");
+  if (!digits) return undefined;
+  const internationalPhone = digits.startsWith("880")
+    ? digits
+    : digits.startsWith("0")
+      ? "880" + digits.slice(1)
+      : "880" + digits;
+  return hashData(internationalPhone);
+}
+
 async function sendMetaCAPI({
   eventName,
   phone,
@@ -277,6 +436,7 @@ async function sendMetaCAPI({
   consignmentId,
   clientIp,
   userAgent,
+  eventSourceUrl,
 }: any) {
   const PIXEL_ID = process.env.NEXT_PUBLIC_FB_PIXEL_ID;
   const ACCESS_TOKEN = process.env.FB_ACCESS_TOKEN;
@@ -284,6 +444,11 @@ async function sendMetaCAPI({
   if (!PIXEL_ID || !ACCESS_TOKEN) return;
 
   try {
+    const firstName =
+      typeof name === "string" && name.trim()
+        ? name.trim().split(/\s+/)[0]
+        : undefined;
+
     await fetch(
       `https://graph.facebook.com/v19.0/${PIXEL_ID}/events?access_token=${ACCESS_TOKEN}`,
       {
@@ -295,11 +460,12 @@ async function sendMetaCAPI({
               event_name: eventName,
               event_time: Math.floor(Date.now() / 1000),
               action_source: "website",
-              event_id: `purchase_${orderId}`,
-              event_source_url: "https://duocornerbd.com/admin/orders",
+              event_id: buildPurchaseEventId(orderId),
+              event_source_url:
+                eventSourceUrl || "https://duocornerbd.com/admin/orders",
               user_data: {
-                ph: phone ? [hashData(phone)] : undefined,
-                fn: name ? [hashData(name.split(" ")[0])] : undefined,
+                ph: phone ? [hashPhoneForMeta(phone)] : undefined,
+                fn: firstName ? [hashData(firstName)] : undefined,
                 client_ip_address: clientIp,
                 client_user_agent: userAgent,
               },

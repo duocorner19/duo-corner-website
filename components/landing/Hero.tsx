@@ -1,4 +1,4 @@
-'use client';
+"use client";
 
 type HeroProps = {
   onHome: () => void;
@@ -8,8 +8,17 @@ export default function Hero({ onHome }: HeroProps) {
   return (
     <section className="px-4 sm:px-6 lg:px-8 pt-6 pb-2 max-w-7xl mx-auto">
       <div
+        role="button"
+        tabIndex={0}
         onClick={onHome}
-        className="group relative isolate aspect-[3/1] min-h-[260px] sm:min-h-[340px] w-full cursor-pointer overflow-hidden rounded-[28px] border border-[#D4AF37]/30 shadow-[0_20px_50px_rgba(212,175,55,0.15)] bg-[#101010]"
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onHome();
+          }
+        }}
+        aria-label="Duo Corner হোমপেজে যান"
+        className="group relative isolate aspect-[3/1] min-h-[260px] sm:min-h-[340px] w-full cursor-pointer overflow-hidden rounded-[28px] border border-[#D4AF37]/30 shadow-[0_20px_50px_rgba(212,175,55,0.15)] bg-[#101010] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37]"
       >
         <img
           src="/banner.webp"
@@ -22,8 +31,8 @@ export default function Hero({ onHome }: HeroProps) {
           className="absolute inset-0 h-full w-full object-cover opacity-85 group-hover:scale-105 transition-transform duration-700"
           onError={(e) => {
             const img = e.currentTarget;
-            img.onerror = null; // ইনফিনিট লুপ আটকাতে
-            img.src = '/parl.webp';
+            img.onerror = null;
+            img.src = "/parl.webp";
           }}
         />
 
@@ -35,7 +44,6 @@ export default function Hero({ onHome }: HeroProps) {
             DUO CORNER • EXCLUSIVE COLLECTION
           </div>
 
-          {/* দুই লাইনে বিভক্ত প্রিমিয়াম বড় হেডিং ও নিখুঁত কালার কম্বিনেশন */}
           <h1 className="text-xl sm:text-3xl lg:text-4xl font-black text-white tracking-tight leading-snug mb-2">
             ভালোবাসার মুহূর্ত হোক <br />
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#D4AF37] to-amber-200">

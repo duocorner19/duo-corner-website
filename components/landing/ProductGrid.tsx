@@ -26,6 +26,48 @@ function createProductSlug(name: string, fallbackId: string | number): string {
   return clean || String(fallbackId);
 }
 
+function getCardPricingAndImage(product: Product, index: number) {
+  const p = product as Record<string, unknown>;
+  const id = String(p.id || p.product_id || index + 1);
+  const name = String(
+    p["Product Name"] || p.productName || p.name || "Exclusive Gift",
+  );
+  const slug = p.slug ? String(p.slug) : createProductSlug(name, id);
+  const productUrl = `/product/${encodeURIComponent(slug)}`;
+
+  const regularPrice = Number(p["Regular Price"] || p.regularPrice || 999);
+  const offerPrice = Number(
+    p["Offer Price"] || p.offerPrice || p.basePrice || 799,
+  );
+  const discount =
+    regularPrice > offerPrice
+      ? Math.round(((regularPrice - offerPrice) / regularPrice) * 100)
+      : 0;
+
+  const category = String(p["Category"] || p.category || "Couple Item");
+
+  let imgSrc = "/parl.webp";
+  const rawImg = p["Image URL1"] || p.image_url_1 || p.imageUrl1;
+  if (Array.isArray(p.images) && p.images[0]) {
+    imgSrc = String(p.images[0]);
+  } else if (typeof rawImg === "string" && rawImg.trim()) {
+    imgSrc = /^https?:\/\//i.test(rawImg)
+      ? rawImg
+      : `/${rawImg.replace(/^\/+/, "")}`;
+  }
+
+  return {
+    id,
+    name,
+    productUrl,
+    regularPrice,
+    offerPrice,
+    discount,
+    category,
+    imgSrc,
+  };
+}
+
 function trackInitiateCheckoutPixel(product: Product, price: number) {
   if (typeof window === "undefined") return;
   const p = product as Record<string, unknown>;
@@ -33,6 +75,7 @@ function trackInitiateCheckoutPixel(product: Product, price: number) {
   const contentName = String(
     p["Product Name"] || p.productName || p.name || "Duo Corner Product",
   );
+  const safeValue = Number(price) || 0;
 
   const fbqFn = (window as unknown as { fbq?: (...args: unknown[]) => void })
     .fbq;
@@ -41,7 +84,7 @@ function trackInitiateCheckoutPixel(product: Product, price: number) {
       content_ids: [contentId],
       content_name: contentName,
       content_type: "product",
-      value: price,
+      value: safeValue,
       currency: "BDT",
       num_items: 1,
     });
@@ -85,14 +128,17 @@ export default function ProductGrid({
 
     async function loadProducts() {
       try {
-        const res = await fetch("/api/products", { next: { revalidate: 60 } });
+        const res = await fetch("/api/products", { cache: "no-store" });
         if (!res.ok) return;
         const data = await res.json();
         if (active && Array.isArray(data) && data.length > 0) {
           setProducts(data);
         }
       } catch (err) {
-        console.warn("লাইভ প্রোডাক্ট লোড হয়নি, লোকাল ডেটা ব্যবহৃত হচ্ছে।", err);
+        console.warn(
+          "লাইভ প্রোডাক্ট লোড হয়নি, লোকাল ডেটা ব্যবহৃত হচ্ছে।",
+          err,
+        );
       }
     }
 
@@ -139,34 +185,16 @@ export default function ProductGrid({
   }, [products, searchQuery, selectedCategory]);
 
   const renderCard = (product: Product, index: number) => {
-    const p = product as Record<string, unknown>;
-    const id = String(p.id || p.product_id || index + 1);
-    const name = String(
-      p["Product Name"] || p.productName || p.name || "Exclusive Gift",
-    );
-    const slug = p.slug ? String(p.slug) : createProductSlug(name, id);
-    const productUrl = `/product/${encodeURIComponent(slug)}`;
-
-    const regularPrice = Number(p["Regular Price"] || p.regularPrice || 999);
-    const offerPrice = Number(
-      p["Offer Price"] || p.offerPrice || p.basePrice || 799,
-    );
-    const discount =
-      regularPrice > offerPrice
-        ? Math.round(((regularPrice - offerPrice) / regularPrice) * 100)
-        : 0;
-
-    const category = String(p["Category"] || p.category || "Couple Item");
-
-    let imgSrc = "/parl.webp";
-    const rawImg = p["Image URL1"] || p.image_url_1 || p.imageUrl1;
-    if (Array.isArray(p.images) && p.images[0]) {
-      imgSrc = String(p.images[0]);
-    } else if (typeof rawImg === "string" && rawImg.trim()) {
-      imgSrc = /^https?:\/\//i.test(rawImg)
-        ? rawImg
-        : `/${rawImg.replace(/^\/+/, "")}`;
-    }
+    const {
+      id,
+      name,
+      productUrl,
+      regularPrice,
+      offerPrice,
+      discount,
+      category,
+      imgSrc,
+    } = getCardPricingAndImage(product, index);
 
     const handleOrderClick = () => {
       trackInitiateCheckoutPixel(product, offerPrice);
@@ -184,7 +212,7 @@ export default function ProductGrid({
           <div className="relative aspect-square bg-[#1c1c20] overflow-hidden">
             {discount > 0 && (
               <span className="absolute top-2.5 left-2.5 z-10 bg-[#D4AF37] text-black text-[10px] sm:text-[11px] font-extrabold px-2.5 py-0.5 rounded-md">
-                {discount}% ছাড়
+                {discount}% ছাড়
               </span>
             )}
 
@@ -241,7 +269,7 @@ export default function ProductGrid({
               </span>
             </div>
             {regularPrice > offerPrice && (
-              <span className="text-xs text-gray-500 line-through">
+              <span className="text-xs text-gray-400 line-through">
                 ৳{regularPrice}
               </span>
             )}
@@ -251,6 +279,7 @@ export default function ProductGrid({
             <Link
               href={productUrl}
               onClick={saveScrollPosition}
+              aria-label={`${name} — বিস্তারিত`}
               className="py-2 px-2 rounded-xl border border-white/15 hover:border-[#D4AF37]/50 text-gray-200 text-xs font-semibold text-center transition-colors"
             >
               বিস্তারিত
@@ -298,14 +327,14 @@ export default function ProductGrid({
         <div className="space-y-8 py-4">
           <div className="max-w-md mx-auto text-center rounded-2xl bg-[#141416] border border-[#D4AF37]/30 p-6">
             <span className="inline-block text-xs font-bold text-[#E5BE67] bg-[#D4AF37]/10 px-3 py-1 rounded-full mb-2">
-              পণ্য পাওয়া যায়নি
+              পণ্য পাওয়া যায়নি
             </span>
             <h3 className="text-base font-bold text-white">
               &ldquo;{searchQuery}&rdquo; নামে কোনো পণ্য নেই
             </h3>
             <p className="text-xs text-gray-400 mt-1.5 leading-relaxed">
-              ভিন্ন কোনো শব্দ দিয়ে খুঁজে দেখুন অথবা নিচে আমাদের বাকি কালেকশনগুলো
-              দেখুন।
+              ভিন্ন কোনো শব্দ দিয়ে খুঁজে দেখুন অথবা নিচে আমাদের বাকি
+              কালেকশনগুলো দেখুন।
             </p>
           </div>
 

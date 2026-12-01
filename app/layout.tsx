@@ -19,6 +19,14 @@ export const metadata: Metadata = {
   description:
     "Premium couple gift boxes, matching bracelets and exclusive couple collections.",
   manifest: "/manifest.json",
+  icons: {
+    icon: [
+      { url: "/icon-192.webp", sizes: "192x192", type: "image/webp" },
+      { url: "/icon-512.webp", sizes: "512x512", type: "image/webp" },
+    ],
+    shortcut: "/icon-192.webp",
+    apple: [{ url: "/icon-192.webp", sizes: "192x192", type: "image/webp" }],
+  },
 };
 
 export const viewport: Viewport = {
@@ -41,11 +49,13 @@ export default function RootLayout({
     <ClerkProvider>
       <html lang="bn">
         <head>
-          <link
-            rel="preconnect"
-            href="https://connect.facebook.net"
-            crossOrigin="anonymous"
-          />
+          {FB_PIXEL_ID && (
+            <link
+              rel="preconnect"
+              href="https://connect.facebook.net"
+              crossOrigin="anonymous"
+            />
+          )}
           {GA_MEASUREMENT_ID && (
             <link
               rel="preconnect"

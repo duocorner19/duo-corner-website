@@ -1,7 +1,14 @@
 ﻿"use client";
 
-import React, { useState, useEffect } from "react";
-import { Star, MessageSquarePlus, ChevronDown, ChevronUp, CheckCircle, Send } from "lucide-react";
+import React, { useState, useEffect, useCallback } from "react";
+import {
+  Star,
+  MessageSquarePlus,
+  ChevronDown,
+  ChevronUp,
+  CheckCircle,
+  Send,
+} from "lucide-react";
 
 type Review = {
   id: string;
@@ -24,31 +31,35 @@ export default function CustomerReviews() {
   const [comment, setComment] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formSuccess, setFormSuccess] = useState(false);
+  const [formError, setFormError] = useState("");
 
-  const fetchReviews = async () => {
+  const fetchReviews = useCallback(async () => {
     try {
-      const res = await fetch("/api/reviews");
+      const res = await fetch("/api/reviews", { cache: "no-store" });
       const data = await res.json();
       if (data.success) {
-        setReviews(data.reviews || []);
+        setReviews(Array.isArray(data.reviews) ? data.reviews : []);
         setAvgRating(data.averageRating || "5.0");
-        setTotalCount(data.totalReviews || 0);
+        setTotalCount(Number(data.totalReviews) || 0);
       }
     } catch (err) {
-      console.error(err);
+      console.error("Fetch reviews error:", err);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     void fetchReviews();
-  }, []);
+  }, [fetchReviews]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError("");
+    setFormSuccess(false);
+
     if (!name.trim() || !comment.trim()) {
-      alert("দয়া করে আপনার নাম ও মন্তব্য প্রদান করুন।");
+      setFormError("দয়া করে আপনার নাম ও মন্তব্য প্রদান করুন।");
       return;
     }
 
@@ -57,21 +68,26 @@ export default function CustomerReviews() {
       const res = await fetch("/api/reviews", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, rating, comment }),
+        body: JSON.stringify({
+          name: name.trim(),
+          rating: Number(rating) || 5,
+          comment: comment.trim(),
+        }),
       });
       const data = await res.json();
-      if (data.success) {
+
+      if (res.ok && data.success) {
         setFormSuccess(true);
         setName("");
         setComment("");
         setRating(5);
-        void fetchReviews();
+        await fetchReviews();
         setTimeout(() => setFormSuccess(false), 4000);
       } else {
-        alert(data.error || "রিভিউ জমা নেওয়া যায়নি।");
+        setFormError(data.error || "রিভিউ জমা নেওয়া যায়নি।");
       }
     } catch {
-      alert("সার্ভার ত্রুটি হয়েছে।");
+      setFormError("সার্ভার ত্রুটি হয়েছে। আবার চেষ্টা করুন।");
     } finally {
       setSubmitting(false);
     }
@@ -115,9 +131,13 @@ export default function CustomerReviews() {
 
         {featuredReview && !isOpen && (
           <div className="mt-2.5 pt-2 border-t border-gray-800 text-[11px] sm:text-xs text-gray-300 flex items-start gap-2">
-            <span className="text-[#D4AF37] font-serif text-base leading-none">“</span>
+            <span className="text-[#D4AF37] font-serif text-base leading-none">
+              “
+            </span>
             <div className="truncate">
-              <span className="font-bold text-white">{featuredReview.name}:</span>{" "}
+              <span className="font-bold text-white">
+                {featuredReview.name}:
+              </span>{" "}
               <span className="text-gray-400">{featuredReview.comment}</span>
             </div>
           </div>
@@ -126,7 +146,10 @@ export default function CustomerReviews() {
 
       {isOpen && (
         <div className="mt-2.5 bg-[#141414] border border-[#D4AF37]/30 rounded-2xl p-4 shadow-2xl space-y-4 animate-in fade-in duration-200">
-          <form onSubmit={handleSubmit} className="bg-[#1c1c1c] border border-gray-800 rounded-xl p-3.5 space-y-3">
+          <form
+            onSubmit={handleSubmit}
+            className="bg-[#1c1c1c] border border-gray-800 rounded-xl p-3.5 space-y-3"
+          >
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#D4AF37]">
               <MessageSquarePlus size={16} />
               <span>আপনার অভিজ্ঞতা ও মতামত শেয়ার করুন</span>
@@ -138,8 +161,16 @@ export default function CustomerReviews() {
               </p>
             )}
 
+            {formError && (
+              <p className="text-xs font-bold text-rose-400 bg-rose-950/60 border border-rose-800 p-2 rounded-lg text-center">
+                {formError}
+              </p>
+            )}
+
             <div>
-              <label className="block text-[11px] font-bold text-gray-400 mb-1">রেটিং নির্বাচন করুন:</label>
+              <label className="block text-[11px] font-bold text-gray-400 mb-1">
+                রেটিং নির্বাচন করুন:
+              </label>
               <div className="flex items-center gap-1">
                 {[1, 2, 3, 4, 5].map((star) => (
                   <button
@@ -151,11 +182,15 @@ export default function CustomerReviews() {
                     <Star
                       size={18}
                       fill={star <= rating ? "currentColor" : "none"}
-                      className={star <= rating ? "text-[#D4AF37]" : "text-gray-600"}
+                      className={
+                        star <= rating ? "text-[#D4AF37]" : "text-gray-600"
+                      }
                     />
                   </button>
                 ))}
-                <span className="text-xs font-bold text-gray-400 ml-2">{rating} স্টার</span>
+                <span className="text-xs font-bold text-gray-400 ml-2">
+                  {rating} স্টার
+                </span>
               </div>
             </div>
 
@@ -194,32 +229,49 @@ export default function CustomerReviews() {
               কাস্টমারদের রিভিউসমূহ ({reviews.length}টি)
             </h4>
 
-            {reviews.map((rev) => (
-              <div key={rev.id} className="bg-[#1c1c1c] border border-gray-800/80 rounded-xl p-3 text-xs space-y-1">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-white">{rev.name}</span>
-                    <span className="text-[10px] text-emerald-400 font-bold bg-emerald-950/70 px-1.5 py-0.5 rounded-full border border-emerald-800">
-                      ভেরিফাইড ক্রেতা
+            {reviews.length === 0 ? (
+              <p className="text-xs text-gray-500 py-3 text-center">
+                এখনো কোনো রিভিউ দেওয়া হয়নি। প্রথম রিভিউটি আপনি দিন!
+              </p>
+            ) : (
+              reviews.map((rev) => (
+                <div
+                  key={rev.id}
+                  className="bg-[#1c1c1c] border border-gray-800/80 rounded-xl p-3 text-xs space-y-1"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-white">{rev.name}</span>
+                      {rev.verified !== false && (
+                        <span className="text-[10px] text-emerald-400 font-bold bg-emerald-950/70 px-1.5 py-0.5 rounded-full border border-emerald-800">
+                          ভেরিফাইড ক্রেতা
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-gray-500">
+                      {rev.date}
                     </span>
                   </div>
-                  <span className="text-[10px] text-gray-500">{rev.date}</span>
-                </div>
 
-                <div className="flex items-center gap-0.5 text-[#D4AF37]">
-                  {[...Array(5)].map((_, i) => (
-                    <Star
-                      key={i}
-                      size={12}
-                      fill={i < rev.rating ? "currentColor" : "none"}
-                      className={i < rev.rating ? "text-[#D4AF37]" : "text-gray-700"}
-                    />
-                  ))}
-                </div>
+                  <div className="flex items-center gap-0.5 text-[#D4AF37]">
+                    {[...Array(5)].map((_, i) => (
+                      <Star
+                        key={i}
+                        size={12}
+                        fill={i < rev.rating ? "currentColor" : "none"}
+                        className={
+                          i < rev.rating ? "text-[#D4AF37]" : "text-gray-700"
+                        }
+                      />
+                    ))}
+                  </div>
 
-                <p className="text-gray-300 leading-relaxed pt-0.5">{rev.comment}</p>
-              </div>
-            ))}
+                  <p className="text-gray-300 leading-relaxed pt-0.5">
+                    {rev.comment}
+                  </p>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}
